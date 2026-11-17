@@ -83,11 +83,13 @@ func WithErrorHandler(fn ErrorHandlerFunc) Option {
 // This handler will be called when no specific command or callback query handler matches.
 // fn is a raw github.com/go-telegram/bot handler: the middleware chain and
 // error handler of this package are not applied. Use Bot.BindNoRoute for a
-// HandlerFunc with middleware. The default logs the message text or callback
-// data with log/slog.
+// HandlerFunc with middleware. A nil fn is ignored. The default logs the
+// message text or callback data with log/slog.
 func WithDefaultHandler(fn bot.HandlerFunc) Option {
 	return func(o *options) {
-		o.noRouteHandler = fn
+		if fn != nil {
+			o.noRouteHandler = fn
+		}
 	}
 }
 
@@ -95,9 +97,12 @@ func WithDefaultHandler(fn bot.HandlerFunc) Option {
 // The extractor will be used to extract user information from incoming updates.
 // It replaces DefaultAuthExtractor and runs for every handler registered with
 // a Bind method; see NewAuthMiddleware for how its result reaches handlers.
+// A nil extractor is ignored.
 func WithAuthExtractor(extractor AuthExtractorFunc) Option {
 	return func(o *options) {
-		o.authExtractor = extractor
+		if extractor != nil {
+			o.authExtractor = extractor
+		}
 	}
 }
 

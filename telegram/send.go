@@ -42,13 +42,20 @@ var _ apiClient = (*bot.Bot)(nil)
 //     telling the user the message is unavailable.
 //
 // It returns nil without a request when update or m is nil, or when the update
-// is neither a message nor a callback query. API errors are returned as
-// produced by github.com/go-telegram/bot. ctx bounds the HTTP request.
+// is neither a message nor a callback query. It returns an error when b is nil.
+// API errors are returned as produced by github.com/go-telegram/bot. ctx bounds
+// the HTTP request.
 func SendMessage(ctx context.Context, b *bot.Bot, update *Update, m *Message) error {
+	if b == nil {
+		return errors.New("telegram: bot client must not be nil")
+	}
 	return sendMessage(ctx, b, update, m)
 }
 
 func sendMessage(ctx context.Context, c apiClient, update *Update, m *Message) error {
+	if c == nil {
+		return errors.New("telegram: bot client must not be nil")
+	}
 	if m == nil || update == nil {
 		return nil
 	}
@@ -129,15 +136,18 @@ func sendEditInlineMessage(ctx context.Context, c apiClient, inlineMessageID str
 // SendErrorMessage sends an error message to the user based on the update type.
 // For regular messages, it sends a new message with the error text.
 // For callback queries, it shows the error in a popup using AnswerCallbackQuery,
-// truncated to 200 characters. It does nothing when err or update is nil, and
+// truncated to 200 characters. It does nothing when b, err or update is nil, and
 // ignores errors from the Bot API. Its signature matches ErrorHandlerFunc, so
 // it can be passed to WithErrorHandler to show handler errors to users.
 func SendErrorMessage(ctx context.Context, b *bot.Bot, update *Update, err error) {
+	if b == nil {
+		return
+	}
 	sendErrorMessage(ctx, b, update, err)
 }
 
 func sendErrorMessage(ctx context.Context, c apiClient, update *Update, err error) {
-	if err == nil || update == nil {
+	if c == nil || err == nil || update == nil {
 		return
 	}
 	if update.Message != nil {
@@ -320,6 +330,12 @@ func RetryOnTooManyRequestsErrorContext(ctx context.Context, maxRetries int, sen
 		}
 		if attempt >= maxRetries {
 			return errors.New("telegram: max retries exceeded")
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		if tooManyRequestsError.RetryAfter <= 0 {
+			continue
 		}
 		wait := time.Duration(tooManyRequestsError.RetryAfter) * time.Second
 		if wait > maxTelegramRetryAfter {

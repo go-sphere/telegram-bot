@@ -2,6 +2,7 @@ package telegram
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"strconv"
 	"strings"
@@ -198,7 +199,7 @@ func trimBotMentions(text string, entities []models.MessageEntity, botID int64, 
 		}
 		switch e.Type {
 		case models.MessageEntityTypeMention:
-			if strings.EqualFold(entityText, "@"+username) {
+			if username != "" && strings.EqualFold(entityText, "@"+username) {
 				if !trim {
 					return text, true
 				}
@@ -212,7 +213,7 @@ func trimBotMentions(text string, entities []models.MessageEntity, botID int64, 
 				return removeEntityRange(text, e), true
 			}
 		case models.MessageEntityTypeBotCommand:
-			if hasSuffixFold(entityText, "@"+username) {
+			if username != "" && hasSuffixFold(entityText, "@"+username) {
 				if !trim {
 					return text, true
 				}
@@ -269,9 +270,16 @@ func NewGroupMessageFilterMiddleware(b botInfoFetcher, trimMention bool, infoExp
 			if user != nil && time.Since(ts) < infoExpire {
 				return user, nil
 			}
-			u, err := b.GetMe(ctx)
+			// Detach from any single caller's cancellation so one cancelled
+			// update does not fail concurrent group messages sharing getMe.
+			fetchCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), 10*time.Second)
+			defer cancel()
+			u, err := b.GetMe(fetchCtx)
 			if err != nil {
 				return nil, err
+			}
+			if u == nil {
+				return nil, errors.New("telegram: empty bot info")
 			}
 			user = u
 			ts = time.Now()
@@ -280,7 +288,11 @@ func NewGroupMessageFilterMiddleware(b botInfoFetcher, trimMention bool, infoExp
 		if err != nil {
 			return 0, "", err
 		}
-		return v.(*models.User).ID, v.(*models.User).Username, nil
+		u, ok := v.(*models.User)
+		if !ok || u == nil {
+			return 0, "", errors.New("telegram: empty bot info")
+		}
+		return u.ID, u.Username, nil
 	}
 
 	return func(next HandlerFunc) HandlerFunc {
@@ -288,6 +300,9 @@ func NewGroupMessageFilterMiddleware(b botInfoFetcher, trimMention bool, infoExp
 			// Non-group messages are always processed.
 			if update.Message == nil || !isGroupChatType(update.Message.Chat.Type) {
 				return next(ctx, update)
+			}
+			if err := ctx.Err(); err != nil {
+				return err
 			}
 
 			id, username, err := getBotInfo(ctx, &sf)

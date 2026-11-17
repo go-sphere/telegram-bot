@@ -175,16 +175,58 @@ func TestTrimBotMentions(t *testing.T) {
 			username: "mybot",
 			wantHit:  false,
 		},
+		{
+			name:        "empty username never matches bare @ mention",
+			text:        "@ hi",
+			entities:    func() []models.MessageEntity { return []models.MessageEntity{mentionEntity("@ hi", "@")} },
+			username:    "",
+			wantHit:     false,
+			wantTrimmed: strPtr("@ hi"),
+		},
+		{
+			name: "empty username never matches bare @ command suffix",
+			text: "/cmd@ arg",
+			entities: func() []models.MessageEntity {
+				e := mentionEntity("/cmd@ arg", "/cmd@")
+				e.Type = models.MessageEntityTypeBotCommand
+				return []models.MessageEntity{e}
+			},
+			username:    "",
+			wantHit:     false,
+			wantTrimmed: strPtr("/cmd@ arg"),
+		},
+		{
+			name: "empty username still matches text_mention by bot id",
+			text: "ping",
+			entities: func() []models.MessageEntity {
+				e := mentionEntity("ping", "ping")
+				e.Type = models.MessageEntityTypeTextMention
+				e.User = &models.User{ID: 42}
+				return []models.MessageEntity{e}
+			},
+			botID:       42,
+			username:    "",
+			wantHit:     true,
+			wantTrimmed: strPtr(""),
+		},
 	}
 
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			got, hit := trimBotMentions(tt.text, tt.entities(), tt.botID, tt.username, true)
+			ents := tt.entities()
+			got, hit := trimBotMentions(tt.text, ents, tt.botID, tt.username, true)
 			if hit != tt.wantHit {
 				t.Fatalf("hit = %v, want %v", hit, tt.wantHit)
 			}
 			if tt.wantTrimmed != nil && got != *tt.wantTrimmed {
 				t.Errorf("trimmed text = %q, want %q", got, *tt.wantTrimmed)
+			}
+			detectText, detectHit := trimBotMentions(tt.text, ents, tt.botID, tt.username, false)
+			if detectHit != tt.wantHit {
+				t.Fatalf("detect hit = %v, want %v", detectHit, tt.wantHit)
+			}
+			if detectText != tt.text {
+				t.Errorf("detect mode mutated text: %q, want %q", detectText, tt.text)
 			}
 		})
 	}
@@ -519,5 +561,128 @@ func TestSingleFlightMiddlewareSkipsNonCallback(t *testing.T) {
 	}
 	if !called {
 		t.Error("regular messages must bypass the singleflight gate")
+	}
+}
+
+func TestGroupFilterPreCancelledContext(t *testing.T) {
+	var calls int
+	wrapped := &countingBot{b: &fakeGroupBot{id: 1, username: "mybot"}, count: &calls}
+	filter := NewGroupMessageFilterMiddleware(wrapped, true, time.Hour)
+
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+
+	nextCalled := false
+	err := filter(func(ctx context.Context, update *Update) error {
+		nextCalled = true
+		return nil
+	})(ctx, &Update{Message: &models.Message{
+		Text:     "hi @mybot",
+		Chat:     models.Chat{Type: models.ChatTypeGroup},
+		Entities: []models.MessageEntity{{Type: models.MessageEntityTypeMention, Offset: 3, Length: 6}},
+	}})
+
+	if !errors.Is(err, context.Canceled) {
+		t.Fatalf("error = %v, want context.Canceled", err)
+	}
+	if calls != 0 {
+		t.Errorf("GetMe called %d times, want 0", calls)
+	}
+	if nextCalled {
+		t.Error("next handler must not run for pre-cancelled group message")
+	}
+}
+
+type blockingGroupBot struct {
+	mu      sync.Mutex
+	calls   int
+	started chan struct{}
+	release chan struct{}
+	ctxErr  error
+}
+
+func (b *blockingGroupBot) GetMe(ctx context.Context) (*models.User, error) {
+	b.mu.Lock()
+	b.calls++
+	callNum := b.calls
+	b.mu.Unlock()
+
+	if callNum == 1 {
+		close(b.started)
+	}
+	select {
+	case <-b.release:
+	case <-ctx.Done():
+	}
+
+	b.mu.Lock()
+	b.ctxErr = ctx.Err()
+	b.mu.Unlock()
+
+	if ctx.Err() != nil {
+		return nil, ctx.Err()
+	}
+	return &models.User{ID: 1, Username: "mybot"}, nil
+}
+
+func TestGroupFilterConcurrentCancellation(t *testing.T) {
+	botClient := &blockingGroupBot{
+		started: make(chan struct{}),
+		release: make(chan struct{}),
+	}
+	filter := NewGroupMessageFilterMiddleware(botClient, true, time.Hour)
+
+	makeUpdate := func() *Update {
+		return &Update{Message: &models.Message{
+			Text:     "hi @mybot",
+			Chat:     models.Chat{Type: models.ChatTypeGroup},
+			Entities: []models.MessageEntity{{Type: models.MessageEntityTypeMention, Offset: 3, Length: 6}},
+		}}
+	}
+
+	ctx1, cancel1 := context.WithCancel(context.Background())
+	defer cancel1()
+
+	errCh1 := make(chan error, 1)
+	go func() {
+		errCh1 <- filter(func(ctx context.Context, update *Update) error {
+			return nil
+		})(ctx1, makeUpdate())
+	}()
+
+	<-botClient.started
+
+	var called2 bool
+	errCh2 := make(chan error, 1)
+	go func() {
+		errCh2 <- filter(func(ctx context.Context, update *Update) error {
+			called2 = true
+			return nil
+		})(context.Background(), makeUpdate())
+	}()
+
+	// Give the second goroutine a moment to join the in-flight singleflight
+	// call before cancelling the first caller's context.
+	time.Sleep(15 * time.Millisecond)
+	cancel1()
+	close(botClient.release)
+
+	if err := <-errCh1; err != nil {
+		t.Fatalf("caller 1 error = %v", err)
+	}
+	if err := <-errCh2; err != nil {
+		t.Fatalf("caller 2 failed after caller 1 cancelled: %v", err)
+	}
+	if !called2 {
+		t.Fatal("caller 2 handler was not called")
+	}
+
+	botClient.mu.Lock()
+	defer botClient.mu.Unlock()
+	if botClient.ctxErr != nil {
+		t.Errorf("GetMe context error = %v, want nil", botClient.ctxErr)
+	}
+	if botClient.calls != 1 {
+		t.Errorf("GetMe calls = %d, want 1", botClient.calls)
 	}
 }

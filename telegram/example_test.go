@@ -108,7 +108,7 @@ func ExampleNewButton() {
 	// A handler registered with BindCallback("page", ...) receives this data
 	// in update.CallbackQuery.Data.
 	route, p, err := telegram.UnmarshalData[page](btn.CallbackData)
-	if err != nil {
+	if err != nil || p == nil {
 		fmt.Println("decode:", err)
 		return
 	}

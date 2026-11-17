@@ -3,6 +3,9 @@ package telegram
 import (
 	"context"
 	"errors"
+	"io"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -198,6 +201,36 @@ func TestSendMessageNilGuard(t *testing.T) {
 	}
 }
 
+func TestSendMessageNilBot(t *testing.T) {
+	ctx := context.Background()
+	upd := &Update{Message: textMessage()}
+	msg := &Message{Text: "hi"}
+
+	if err := SendMessage(ctx, nil, upd, msg); err == nil {
+		t.Fatal("expected error for nil *bot.Bot")
+	}
+	if err := SendMessage(ctx, nil, nil, nil); err == nil {
+		t.Fatal("expected error for nil *bot.Bot even with nil update/message")
+	}
+
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		_, _ = io.Copy(io.Discard, r.Body)
+		_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
+	}))
+	defer srv.Close()
+
+	app, err := NewApp(Config{Token: "123:abc"}, AppendBotOptions(bot.WithServerURL(srv.URL)))
+	if err != nil {
+		t.Fatalf("NewApp: %v", err)
+	}
+	if err := app.Close(ctx); err != nil {
+		t.Fatalf("Close: %v", err)
+	}
+	if err := app.SendMessage(ctx, upd, msg); err == nil {
+		t.Fatal("expected error calling Bot.SendMessage after Close")
+	}
+}
+
 func TestSendMessageErrorPropagated(t *testing.T) {
 	sentinel := errors.New("telegram is down")
 	c := &recordingClient{sendErr: sentinel}
@@ -227,6 +260,11 @@ func TestSendErrorMessageNil(t *testing.T) {
 	if len(c.calls) != 0 {
 		t.Fatalf("nil error must not send anything, got %v", c.calls)
 	}
+}
+
+func TestSendErrorMessageNilBot(t *testing.T) {
+	// Must return early without panicking even with non-nil update and error.
+	SendErrorMessage(context.Background(), nil, &Update{Message: textMessage()}, errors.New("boom"))
 }
 
 func TestTruncateForToast(t *testing.T) {
@@ -395,6 +433,55 @@ func TestRetryOnTooManyRequestsErrorContext(t *testing.T) {
 		})
 		if err != nil {
 			t.Fatalf("unexpected error: %v", err)
+		}
+	})
+
+	t.Run("cancelled context with RetryAfter zero stops immediately", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		cancel()
+		var attempts int
+		err := RetryOnTooManyRequestsErrorContext(ctx, 5, func() error {
+			attempts++
+			return &bot.TooManyRequestsError{RetryAfter: 0}
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+		if attempts != 1 {
+			t.Errorf("attempts = %d, want 1", attempts)
+		}
+	})
+
+	t.Run("cancelled during send with RetryAfter zero stops immediately", func(t *testing.T) {
+		ctx, cancel := context.WithCancel(context.Background())
+		var attempts int
+		err := RetryOnTooManyRequestsErrorContext(ctx, 5, func() error {
+			attempts++
+			cancel()
+			return &bot.TooManyRequestsError{RetryAfter: 0}
+		})
+		if !errors.Is(err, context.Canceled) {
+			t.Fatalf("error = %v, want context.Canceled", err)
+		}
+		if attempts != 1 {
+			t.Errorf("attempts = %d, want 1", attempts)
+		}
+	})
+
+	t.Run("non-positive RetryAfter skips waiting and retries", func(t *testing.T) {
+		var attempts int
+		err := RetryOnTooManyRequestsErrorContext(context.Background(), 2, func() error {
+			attempts++
+			if attempts == 1 {
+				return &bot.TooManyRequestsError{RetryAfter: -1}
+			}
+			return nil
+		})
+		if err != nil {
+			t.Fatalf("unexpected error: %v", err)
+		}
+		if attempts != 2 {
+			t.Errorf("attempts = %d, want 2", attempts)
 		}
 	})
 }
