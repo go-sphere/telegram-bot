@@ -3,6 +3,7 @@ package tmaauth
 import (
 	"context"
 	"errors"
+	"net/url"
 	"testing"
 	"time"
 
@@ -84,5 +85,36 @@ func TestTmaAuth_GenerateTokenStringFields(t *testing.T) {
 	}
 	if parsed.ChatType != initdata.ChatTypePrivate {
 		t.Errorf("ChatType = %q, want %q", parsed.ChatType, initdata.ChatTypePrivate)
+	}
+}
+
+func TestTmaAuth_GenerateTokenOmitsZeroOptionalFields(t *testing.T) {
+	ctx := context.Background()
+	auth := NewTmaAuth("123456:test-token", time.Hour)
+	token, err := auth.GenerateToken(ctx, &Claims{
+		User:        initdata.User{ID: 42, Username: "alice"},
+		AuthDateRaw: int(time.Now().Unix()),
+	})
+	if err != nil {
+		t.Fatalf("GenerateToken: %v", err)
+	}
+	values, err := url.ParseQuery(token)
+	if err != nil {
+		t.Fatalf("ParseQuery(%q): %v", token, err)
+	}
+	for _, unexpected := range []string{"chat", "receiver", "can_send_after", "chat_instance", "chat_type", "query_id", "start_param"} {
+		if values.Has(unexpected) {
+			t.Errorf("unexpected zero-value query param %q=%q in token %q", unexpected, values.Get(unexpected), token)
+		}
+	}
+	if !values.Has("user") || !values.Has("hash") || !values.Has("auth_date") {
+		t.Fatalf("expected user, hash, auth_date in %q", token)
+	}
+	parsed, err := auth.ParseToken(ctx, token)
+	if err != nil {
+		t.Fatalf("ParseToken: %v", err)
+	}
+	if parsed.User.ID != 42 || parsed.User.Username != "alice" {
+		t.Errorf("parsed User = %+v, want ID=42 Username=alice", parsed.User)
 	}
 }

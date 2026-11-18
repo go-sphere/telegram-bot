@@ -107,6 +107,9 @@ func (t *TmaAuth) GenerateToken(ctx context.Context, claims *Claims) (string, er
 	params := make(map[string]string)
 	values := url.Values{}
 	for k, v := range rawInitMap {
+		if isZeroInitFieldValue(v) {
+			continue
+		}
 		if str, ok := v.(string); ok {
 			params[k] = str
 			values.Add(k, str)
@@ -129,4 +132,30 @@ func (t *TmaAuth) GenerateToken(ctx context.Context, claims *Claims) (string, er
 	values.Set("hash", sign)
 	values.Set("auth_date", strconv.FormatInt(exp.Unix(), 10))
 	return values.Encode(), nil
+}
+
+func isZeroInitFieldValue(v any) bool {
+	switch val := v.(type) {
+	case nil:
+		return true
+	case string:
+		return val == ""
+	case bool:
+		return !val
+	case json.Number:
+		return val.String() == "" || val.String() == "0"
+	case float64:
+		return val == 0
+	case map[string]any:
+		for _, elem := range val {
+			if !isZeroInitFieldValue(elem) {
+				return false
+			}
+		}
+		return true
+	case []any:
+		return len(val) == 0
+	default:
+		return false
+	}
 }
