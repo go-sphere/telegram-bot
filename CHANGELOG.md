@@ -4,6 +4,8 @@ This file starts after v0.0.3. Earlier releases had no changelog.
 
 ## Unreleased
 
+## v0.0.4 (2026-11-19)
+
 ### Added
 
 - Package documentation (`telegram/doc.go`, `tmaauth/doc.go`), exported API
