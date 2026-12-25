@@ -4,6 +4,13 @@ This file starts after v0.0.3. Earlier releases had no changelog.
 
 ## Unreleased
 
+### Changed
+
+- **Behavior change (`telegram`)**: callback data is encoded with
+  `jsoncompressor` v0.1.0, which writes types with a text form (`uuid.UUID`,
+  `net.IP`, `netip.Addr`) as strings. Buttons sent before the upgrade whose
+  payload has such a field no longer decode.
+
 ## v0.0.4 (2026-11-19)
 
 ### Added
