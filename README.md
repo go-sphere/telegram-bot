@@ -100,4 +100,4 @@ Full API reference and runnable examples are available on [pkg.go.dev](https://p
 
 ## License
 
-MIT License. See [LICENSE](LICENSE) for details.
+**telegram-bot** is released under the MIT license. [See LICENSE](LICENSE) for details.
