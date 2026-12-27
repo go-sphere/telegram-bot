@@ -2,32 +2,28 @@ GO ?= go
 GOLANGCI_LINT ?= golangci-lint
 NILAWAY ?= nilaway
 
-DIRECT_DEPS_TEMPLATE := {{if and (not .Main) (not .Indirect) (not .Replace)}}{{.Path}}{{end}}
-
-# Resolve go-sphere modules straight from GitHub, bypassing the module proxy
-# and its cached "@latest", which lags behind freshly pushed tags.
-DIRECT_ORIGIN := GOPRIVATE=github.com/go-sphere/*
+# Build against the versions in go.mod, not a surrounding go.work.
+export GOWORK := off
 
 .DEFAULT_GOAL := check
 
 .PHONY: deps-update tidy tidy-check fmt build test lint check
 
+# GOPRIVATE skips the module proxy, which lags behind freshly pushed tags.
+deps-update: export GOPRIVATE := github.com/go-sphere/*
 deps-update:
-	@GOWORK=off $(DIRECT_ORIGIN) $(GO) mod tidy; \
-	deps="$$(GOWORK=off $(DIRECT_ORIGIN) $(GO) list -m -f '$(DIRECT_DEPS_TEMPLATE)' all)"; \
-	if [ -n "$$deps" ]; then GOWORK=off $(DIRECT_ORIGIN) $(GO) get -u $$deps; fi
-	GOWORK=off $(DIRECT_ORIGIN) $(GO) mod tidy
+	$(GO) mod tidy
+	$(GO) list -m -f '{{if not (or .Main .Indirect .Replace)}}{{.Path}}{{end}}' all | xargs -r $(GO) get -u
+	$(GO) mod tidy
 
 tidy:
-	GOWORK=off $(GO) mod tidy
+	$(GO) mod tidy
 
-# Non-mutating counterpart of tidy, for CI: fails if go.mod/go.sum are not
-# what a consumer would resolve.
+# Changes nothing: fails if go.mod or go.sum is not tidy.
 tidy-check:
-	GOWORK=off $(GO) mod tidy -diff
+	$(GO) mod tidy -diff
 
 fmt:
-	$(GO) fmt ./...
 	$(GOLANGCI_LINT) fmt --no-config --enable gofmt --enable goimports
 
 build:
@@ -42,6 +38,4 @@ lint:
 	$(GOLANGCI_LINT) run --no-config
 	$(NILAWAY) -include-pkgs="$$($(GO) list -m)" ./...
 
-check: tidy-check
-	$(MAKE) lint
-	$(MAKE) test
+check: tidy-check lint test
