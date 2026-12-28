@@ -23,7 +23,8 @@ type Config struct {
 // Create a Bot with NewApp; the zero value is not usable. Register handlers
 // (BindCommand, BindCallback, BindNoRoute, BindRoute) and apply Update before
 // calling Start: BindNoRoute and Update are not synchronized with update
-// processing. After Close, the Bot must not be used again.
+// processing. Cancel the context passed to Start to stop a running Bot; there is
+// nothing to close.
 type Bot struct {
 	config Config
 	bot    *bot.Bot
@@ -90,7 +91,6 @@ func (b *Bot) Update(options ...bot.Option) {
 }
 
 // API returns the underlying Telegram bot client for direct API access.
-// It returns nil after Close.
 func (b *Bot) API() *bot.Bot {
 	return b.bot
 }
@@ -118,30 +118,10 @@ func (b *Bot) Start(ctx context.Context) error {
 	return nil
 }
 
-// Close calls the Telegram Bot API "close" method, then detaches the client
-// from b. It is not a cleanup method and must not be deferred as one: the Bot
-// API close method is only for moving a bot from one Bot API server to
-// another, Telegram rejects it with 429 for the first 10 minutes after the bot
-// is launched, and it does not stop polling (cancel the context passed to
-// Start for that). Normal shutdown needs no call at all.
-//
-// The client is detached even when the request fails, so API returns nil and
-// other methods must not be called afterwards. Calling Close again is a no-op
-// that returns nil.
-func (b *Bot) Close(ctx context.Context) error {
-	if b.bot == nil {
-		return nil
-	}
-	_, err := b.bot.Close(ctx)
-	b.bot = nil
-	return err
-}
-
 // SendMessage sends a message in response to an update using the bot's client.
 // It behaves like the package-level SendMessage: a regular message gets a new
 // reply in the same chat, and a callback query edits the message that carried
-// the button. It returns nil without sending when update or m is nil, and
-// returns an error when the underlying client is nil (for example after Close).
+// the button. It returns nil without sending when update or m is nil.
 func (b *Bot) SendMessage(ctx context.Context, update *Update, m *Message) error {
 	return SendMessage(ctx, b.bot, update, m)
 }

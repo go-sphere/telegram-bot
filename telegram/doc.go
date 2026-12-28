@@ -33,7 +33,7 @@
 //	return app.Start(ctx) // blocks until ctx is cancelled
 //
 // Register every handler before calling [Bot.Start]. Polling stops when the
-// context passed to Start is cancelled; [Bot.Close] is not required to stop it.
+// context passed to Start is cancelled; a Bot has nothing to close.
 //
 // # Callback buttons
 //

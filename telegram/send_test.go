@@ -3,9 +3,6 @@ package telegram
 import (
 	"context"
 	"errors"
-	"io"
-	"net/http"
-	"net/http/httptest"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -211,23 +208,6 @@ func TestSendMessageNilBot(t *testing.T) {
 	}
 	if err := SendMessage(ctx, nil, nil, nil); err == nil {
 		t.Fatal("expected error for nil *bot.Bot even with nil update/message")
-	}
-
-	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		_, _ = io.Copy(io.Discard, r.Body)
-		_, _ = io.WriteString(w, `{"ok":true,"result":true}`)
-	}))
-	defer srv.Close()
-
-	app, err := NewApp(Config{Token: "123:abc"}, AppendBotOptions(bot.WithServerURL(srv.URL)))
-	if err != nil {
-		t.Fatalf("NewApp: %v", err)
-	}
-	if err := app.Close(ctx); err != nil {
-		t.Fatalf("Close: %v", err)
-	}
-	if err := app.SendMessage(ctx, upd, msg); err == nil {
-		t.Fatal("expected error calling Bot.SendMessage after Close")
 	}
 }
 

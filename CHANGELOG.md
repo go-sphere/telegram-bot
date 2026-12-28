@@ -6,6 +6,17 @@ This file starts after v0.0.3. Earlier releases had no changelog.
 
 ### Changed
 
+- **BREAKING (`telegram`)**: `Bot.Close` is removed. It called the Bot API
+  `close` method, which only prepares a bot for a move to another Bot API server
+  and fails with 429 for the first 10 minutes after launch, and it detached the
+  client that running handlers still use. Delete the call from your shutdown code:
+  cancelling the context of `Start` stops the bot.
+
+  | Before | After |
+  |---|---|
+  | `app.Close(ctx)` on shutdown | nothing |
+  | `app.Close(ctx)` to move to another Bot API server | `app.API().Close(ctx)` |
+
 - **Behavior change (`telegram`)**: callback data is encoded with
   `jsoncompressor` v0.1.0, which writes types with a text form (`uuid.UUID`,
   `net.IP`, `netip.Addr`) as strings. Buttons sent before the upgrade whose
